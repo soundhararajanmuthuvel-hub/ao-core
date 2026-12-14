@@ -313,6 +313,7 @@ export const migrationApi = {
   exportUrl: () => `${client.defaults.baseURL}/migration/export`,
   exportBackup: () => client.get('/migration/export', { responseType: 'blob', timeout: 300000 }),
   downloadErrorReport: (id) => client.get(`/migration/error-report/${id}`, { responseType: 'blob' }),
+  dryRunRestore: (formData) => client.post('/migration/restore/dry-run', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }),
   restore: (formData) => client.post('/migration/restore', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 }),
 };
 

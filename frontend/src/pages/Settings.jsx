@@ -2569,6 +2569,9 @@ function MigrationCenter() {
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [restoreFile, setRestoreFile] = useState(null);
+  const [dryRunReport, setDryRunReport] = useState(null);
+  const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [confirmRestoreCheck, setConfirmRestoreCheck] = useState(false);
   const [enableSchedule, setEnableSchedule] = useState(false);
   const [scheduleInterval, setScheduleInterval] = useState('weekly');
   const [backupTarget, setBackupTarget] = useState('download');
@@ -2803,6 +2806,32 @@ function MigrationCenter() {
     }
   };
 
+  // Dry-run preview before restore
+  const handleDryRunRestore = async () => {
+    if (!restoreFile) {
+      toast('Please select a backup zip file first', 'error');
+      return;
+    }
+    setDryRunLoading(true);
+    setDryRunReport(null);
+    setConfirmRestoreCheck(false);
+    try {
+      const fd = new FormData();
+      fd.append('file', restoreFile);
+      const { data } = await migrationApi.dryRunRestore(fd);
+      if (data.success) {
+        setDryRunReport(data);
+        toast('Dry-run preview completed. Review counts before confirming.', 'info');
+      } else {
+        toast(data.message || 'Dry-run validation failed', 'error');
+      }
+    } catch (err) {
+      toast(err.response?.data?.message || 'Dry-run validation failed', 'error');
+    } finally {
+      setDryRunLoading(false);
+    }
+  };
+
   // Restore backup
   const handleRestoreBackup = async (e) => {
     e.preventDefault();
@@ -2810,13 +2839,18 @@ function MigrationCenter() {
       toast('Please select a backup zip file first', 'error');
       return;
     }
-
-    if (!confirm('🚨 CRITICAL WARNING: You are about to perform a full system database restore. This will completely overwrite all database tables including user accounts, permissions, and company settings. Your session may be re-authenticated or reloaded. We recommend backing up your current database first. Do you want to proceed?')) {
+    if (!dryRunReport || !dryRunReport.valid) {
+      toast('Please run a valid dry-run preview first', 'error');
+      return;
+    }
+    if (!confirmRestoreCheck) {
+      toast('Please check the confirmation box to proceed', 'error');
       return;
     }
 
     const fd = new FormData();
     fd.append('file', restoreFile);
+    fd.append('confirmRestore', 'true');
 
     setRestoring(true);
     try {
@@ -3612,18 +3646,83 @@ function MigrationCenter() {
                   <input
                     type="file"
                     accept=".zip"
-                    onChange={(e) => setRestoreFile(e.target.files[0])}
+                    onChange={(e) => {
+                      setRestoreFile(e.target.files[0]);
+                      setDryRunReport(null);
+                      setConfirmRestoreCheck(false);
+                    }}
                     className="form-control"
                     required
                   />
                 </div>
 
+                <button
+                  type="button"
+                  onClick={handleDryRunRestore}
+                  className="btn btn-secondary"
+                  disabled={dryRunLoading || !restoreFile}
+                  style={{ padding: '0.55rem 1.2rem', width: '100%', fontWeight: 600, marginBottom: '1rem' }}
+                >
+                  {dryRunLoading ? '🔍 Analyzing Backup & Validating Foreign Keys...' : '🔍 Run Dry-Run Preview (Safe Check)'}
+                </button>
+
+                {dryRunReport && (
+                  <div style={{ marginBottom: '1rem', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '0.9rem', backgroundColor: '#f8fafc', fontSize: '0.8rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontWeight: 700 }}>
+                      <span>Dialect: {dryRunReport.dialect}</span>
+                      <span style={{ color: dryRunReport.valid ? '#16a34a' : '#dc2626' }}>
+                        {dryRunReport.valid ? '✓ FK Validation Passed' : '✕ FK Validation Failed'}
+                      </span>
+                    </div>
+
+                    {dryRunReport.fkErrors?.length > 0 && (
+                      <div style={{ color: '#b91c1c', backgroundColor: '#fee2e2', padding: '0.5rem', borderRadius: '6px', marginBottom: '0.5rem' }}>
+                        {dryRunReport.fkErrors.map((err, idx) => <div key={idx}>• {err}</div>)}
+                      </div>
+                    )}
+
+                    <div style={{ maxHeight: '200px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '6px', backgroundColor: '#fff' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                        <thead>
+                          <tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
+                            <th style={{ padding: '0.35rem 0.5rem' }}>Model</th>
+                            <th style={{ padding: '0.35rem 0.5rem' }}>Existing</th>
+                            <th style={{ padding: '0.35rem 0.5rem' }}>Backup</th>
+                            <th style={{ padding: '0.35rem 0.5rem' }}>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(dryRunReport.models || []).filter(m => m.existingCount > 0 || (m.backupCount ?? 0) > 0).map(m => (
+                            <tr key={m.modelName} style={{ borderTop: '1px solid #f1f5f9' }}>
+                              <td style={{ padding: '0.3rem 0.5rem', fontWeight: 600 }}>{m.modelName}</td>
+                              <td style={{ padding: '0.3rem 0.5rem' }}>{m.existingCount}</td>
+                              <td style={{ padding: '0.3rem 0.5rem' }}>{m.backupCount === null ? 'Missing' : m.backupCount}</td>
+                              <td style={{ padding: '0.3rem 0.5rem', color: m.action === 'RESTORE' ? '#2563eb' : '#16a34a', fontWeight: 600 }}>{m.action}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {dryRunReport.valid && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem', cursor: 'pointer', fontWeight: 600, color: '#0f172a' }}>
+                        <input
+                          type="checkbox"
+                          checked={confirmRestoreCheck}
+                          onChange={(e) => setConfirmRestoreCheck(e.target.checked)}
+                        />
+                        I have reviewed the dry-run counts and confirm this restore (a pre-restore snapshot will be saved automatically).
+                      </label>
+                    )}
+                  </div>
+                )}
+
                 <div style={{ backgroundColor: '#fff5f5', border: '1px solid #fecaca', padding: '1rem', borderRadius: '8px', fontSize: '0.825rem', color: '#b91c1c', marginBottom: '1.5rem' }}>
-                  <strong>🚨 CRITICAL ACTION REQUIRED:</strong> Restoring database will replace all current tables. Make sure you have exported a backup of your current work.
+                  <strong>🚨 CRITICAL ACTION REQUIRED:</strong> Restoring database will replace matched non-empty tables. Missing or empty backup tables (e.g. Products: 0) are preserved automatically.
                 </div>
 
-                <button type="submit" className="btn btn-danger" disabled={restoring || !restoreFile} style={{ padding: '0.6rem 1.5rem', width: '100%', fontWeight: 700 }}>
-                  {restoring ? 'Truncating Tables & Ingesting SQL...' : '⚠️ Upload & Restore Database Snapshot'}
+                <button type="submit" className="btn btn-danger" disabled={restoring || !restoreFile || !dryRunReport?.valid || !confirmRestoreCheck} style={{ padding: '0.6rem 1.5rem', width: '100%', fontWeight: 700 }}>
+                  {restoring ? 'Creating Snapshot & Restoring...' : '⚠️ Confirm & Execute Safe Restore'}
                 </button>
               </form>
             </div>

@@ -21,6 +21,7 @@ router.get('/logs/:id', auth, authorize('admin'), migrationController.getMigrati
 router.post('/rollback/:id', auth, authorize('admin'), migrationController.rollbackMigration);
 router.get('/export', auth, authorize('admin'), migrationController.exportBackup);
 router.get('/error-report/:id', auth, authorize('admin'), migrationController.downloadErrorReport);
+router.post('/restore/dry-run', auth, authorize('admin'), uploadDataFile, migrationController.dryRunRestoreBackup);
 router.post('/restore', auth, authorize('admin'), uploadDataFile, migrationController.restoreBackup);
 
 module.exports = router;

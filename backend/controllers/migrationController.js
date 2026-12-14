@@ -1952,7 +1952,13 @@ exports.downloadErrorReport = async (req, res) => {
 // Full system database backup export zip
 exports.exportBackup = async (req, res) => {
   try {
-    const backupData = {};
+    const backupData = {
+      __meta: {
+        version: '2.0',
+        dialect: sequelize.getDialect(),
+        exportedAt: new Date().toISOString(),
+      },
+    };
     for (const modelName of Object.keys(sequelize.models)) {
       try {
         const model = sequelize.models[modelName];
@@ -2013,102 +2019,73 @@ exports.exportBackup = async (req, res) => {
   }
 };
 
-// Full system restore from backup ZIP
+// Dry-run preview for backup ZIP restoration
+exports.dryRunRestoreBackup = async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ success: false, message: 'Backup file missing' });
+  }
+
+  try {
+    const { dryRunRestore } = require('../utils/safeRestore');
+    const zipInput = req.file.buffer || req.file.path;
+    let allowEmptyModels = [];
+    if (req.body?.allowEmptyModels) {
+      try {
+        allowEmptyModels = typeof req.body.allowEmptyModels === 'string'
+          ? JSON.parse(req.body.allowEmptyModels)
+          : req.body.allowEmptyModels;
+      } catch (_) {}
+    }
+
+    const report = await dryRunRestore(sequelize, zipInput, { allowEmptyModels });
+    const { _internalPlans, ...publicReport } = report;
+    res.json({ success: true, ...publicReport });
+  } catch (err) {
+    console.error('Dry-run restore failed:', err);
+    res.status(400).json({ success: false, message: err.message });
+  }
+};
+
+// Full system restore from backup ZIP (safe, dialect-aware, transaction-backed)
 exports.restoreBackup = async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ success: false, message: 'Backup file missing' });
   }
 
-  const zipInput = req.file.buffer || req.file.path;
-  const dialect = sequelize.getDialect();
-  const useTransaction = dialect !== 'sqlite';
-  const t = useTransaction ? await sequelize.transaction() : null;
-  const opt = t ? { transaction: t } : {};
-
   try {
-    const zip = new AdmZip(zipInput);
-    const entry = zip.getEntry('db_backup.json');
-    if (!entry) {
-      if (t) await t.rollback();
-      return res.status(400).json({ success: false, message: 'Invalid AO Core backup: missing db_backup.json file' });
+    const { executeSafeRestore } = require('../utils/safeRestore');
+    const zipInput = req.file.buffer || req.file.path;
+    const confirmRestore = req.body?.confirmRestore === true || req.body?.confirmRestore === 'true';
+
+    let allowEmptyModels = [];
+    if (req.body?.allowEmptyModels) {
+      try {
+        allowEmptyModels = typeof req.body.allowEmptyModels === 'string'
+          ? JSON.parse(req.body.allowEmptyModels)
+          : req.body.allowEmptyModels;
+      } catch (_) {}
     }
 
-    const backup = JSON.parse(entry.getData().toString('utf8'));
+    const result = await executeSafeRestore(sequelize, zipInput, req.user, {
+      confirmRestore,
+      allowEmptyModels,
+    });
 
-    // Disable SQLite/MySQL foreign keys checks prior to truncate
-    if (dialect === 'sqlite') {
-      await sequelize.query('PRAGMA foreign_keys = OFF;');
-    } else {
-      await sequelize.query('SET FOREIGN_KEY_CHECKS = 0;', opt);
-    }
-
-    // Dynamic model iteration
-    const { Op } = require('sequelize');
-    const modelNames = Object.keys(sequelize.models);
-
-    for (const modelName of modelNames) {
-      const model = sequelize.models[modelName];
-
-      // Retrieve records from backup using case-insensitive plural fallback
-      let records = backup[modelName];
-      if (!records) {
-        const pluralKey = modelName.toLowerCase() + 's';
-        records = backup[pluralKey];
-      }
-      if (!records && modelName === 'InvoiceItem') {
-        records = backup['invoiceItems'];
-      }
-      if (!records && modelName === 'StockMovement') {
-        records = backup['stockMovements'];
-      }
-      if (!records && modelName === 'RawMaterial') {
-        records = backup['rawMaterials'];
-      }
-      if (!records && modelName === 'ManufacturingEntry') {
-        records = backup['manufacturingEntries'];
-      }
-      if (!records && modelName === 'RepackEntry') {
-        records = backup['repackEntries'];
-      }
-
-      if (modelName === 'User') {
-        // Safeguard: never destroy or replace the current active admin performing the restore
-        await model.destroy({
-          where: {
-            id: { [Op.ne]: req.user.id }
-          },
-          force: true,
-          ...opt
-        });
-
-        if (records && records.length > 0) {
-          const usersToInsert = records.filter(u => Number(u.id) !== Number(req.user.id));
-          if (usersToInsert.length > 0) {
-            await model.bulkCreate(usersToInsert, opt);
-          }
-        }
-      } else {
-        // Destroy all rows
-        await model.destroy({ where: {}, force: true, ...opt });
-        if (records && records.length > 0) {
-          await model.bulkCreate(records, opt);
-        }
-      }
-    }
-
-    // Enable foreign keys back
-    if (dialect === 'sqlite') {
-      await sequelize.query('PRAGMA foreign_keys = ON;');
-    } else {
-      await sequelize.query('SET FOREIGN_KEY_CHECKS = 1;', opt);
-    }
-
-    if (t) await t.commit();
-
-    res.json({ success: true, message: 'Database successfully restored from backup ZIP archive snapshot' });
+    res.json({
+      success: true,
+      message: 'Database successfully restored from backup ZIP archive snapshot',
+      ...result,
+    });
   } catch (err) {
-    if (t) await t.rollback();
-    console.error('Database restore crashed:', err);
-    res.status(500).json({ success: false, message: 'Backup restoration failed', error: err.message });
+    console.error('Database restore failed:', err);
+    const status = err.message?.includes('confirmation') || err.message?.includes('Invalid') || err.fkErrors ? 400 : 500;
+    res.status(status).json({
+      success: false,
+      message: err.message || 'Backup restoration failed',
+      error: err.message,
+      fkErrors: err.fkErrors || undefined,
+      snapshotFileName: err.snapshotFileName || undefined,
+      logs: err.logs || undefined,
+    });
   }
 };
