@@ -315,6 +315,8 @@ export const migrationApi = {
   downloadErrorReport: (id) => client.get(`/migration/error-report/${id}`, { responseType: 'blob' }),
   dryRunRestore: (formData) => client.post('/migration/restore/dry-run', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }),
   restore: (formData) => client.post('/migration/restore', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 }),
+  dryRunSelectiveRestore: (formData) => client.post('/migration/selective-restore/dry-run', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }),
+  selectiveRestore: (formData) => client.post('/migration/selective-restore', formData, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 }),
 };
 
 export const sfaApi = {

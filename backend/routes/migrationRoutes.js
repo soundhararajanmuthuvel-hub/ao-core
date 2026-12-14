@@ -23,5 +23,7 @@ router.get('/export', auth, authorize('admin'), migrationController.exportBackup
 router.get('/error-report/:id', auth, authorize('admin'), migrationController.downloadErrorReport);
 router.post('/restore/dry-run', auth, authorize('admin'), uploadDataFile, migrationController.dryRunRestoreBackup);
 router.post('/restore', auth, authorize('admin'), uploadDataFile, migrationController.restoreBackup);
+router.post('/selective-restore/dry-run', auth, authorize('admin'), uploadDataFile, migrationController.dryRunSelectiveRestoreBackup);
+router.post('/selective-restore', auth, authorize('admin'), uploadDataFile, migrationController.selectiveRestoreBackup);
 
 module.exports = router;

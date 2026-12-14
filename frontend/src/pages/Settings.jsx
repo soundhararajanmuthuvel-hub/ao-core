@@ -2572,6 +2572,7 @@ function MigrationCenter() {
   const [dryRunReport, setDryRunReport] = useState(null);
   const [dryRunLoading, setDryRunLoading] = useState(false);
   const [confirmRestoreCheck, setConfirmRestoreCheck] = useState(false);
+  const [restoreMode, setRestoreMode] = useState('selective');
   const [enableSchedule, setEnableSchedule] = useState(false);
   const [scheduleInterval, setScheduleInterval] = useState('weekly');
   const [backupTarget, setBackupTarget] = useState('download');
@@ -2818,7 +2819,9 @@ function MigrationCenter() {
     try {
       const fd = new FormData();
       fd.append('file', restoreFile);
-      const { data } = await migrationApi.dryRunRestore(fd);
+      const { data } = restoreMode === 'selective'
+        ? await migrationApi.dryRunSelectiveRestore(fd)
+        : await migrationApi.dryRunRestore(fd);
       if (data.success) {
         setDryRunReport(data);
         toast('Dry-run preview completed. Review counts before confirming.', 'info');
@@ -2850,11 +2853,17 @@ function MigrationCenter() {
 
     const fd = new FormData();
     fd.append('file', restoreFile);
-    fd.append('confirmRestore', 'true');
+    if (restoreMode === 'selective') {
+      fd.append('confirmSelectiveRestore', 'true');
+    } else {
+      fd.append('confirmRestore', 'true');
+    }
 
     setRestoring(true);
     try {
-      const { data } = await migrationApi.restore(fd);
+      const { data } = restoreMode === 'selective'
+        ? await migrationApi.selectiveRestore(fd)
+        : await migrationApi.restore(fd);
       if (data.success) {
         toast('✓ Database successfully restored. Page will reload.', 'success');
         setTimeout(() => {
@@ -3642,6 +3651,22 @@ function MigrationCenter() {
 
               <form onSubmit={handleRestoreBackup}>
                 <div className="form-group">
+                  <label>Recovery Mode</label>
+                  <select
+                    className="form-control"
+                    value={restoreMode}
+                    onChange={(e) => {
+                      setRestoreMode(e.target.value);
+                      setDryRunReport(null);
+                      setConfirmRestoreCheck(false);
+                    }}
+                  >
+                    <option value="selective">Selective Historical Recovery (Safe, Non-Destructive: Customers, Invoices, InvoiceItems, Payments)</option>
+                    <option value="full">Full Database Restore (Replaces Matched Non-Empty Tables)</option>
+                  </select>
+                </div>
+
+                <div className="form-group">
                   <label>Select AO Core Backup ZIP File</label>
                   <input
                     type="file"
@@ -3688,7 +3713,16 @@ function MigrationCenter() {
                             <th style={{ padding: '0.35rem 0.5rem' }}>Model</th>
                             <th style={{ padding: '0.35rem 0.5rem' }}>Existing</th>
                             <th style={{ padding: '0.35rem 0.5rem' }}>Backup</th>
-                            <th style={{ padding: '0.35rem 0.5rem' }}>Action</th>
+                            {dryRunReport.mode === 'selective_historical_recovery' ? (
+                              <>
+                                <th style={{ padding: '0.35rem 0.5rem' }}>INSERT</th>
+                                <th style={{ padding: '0.35rem 0.5rem' }}>SKIP</th>
+                                <th style={{ padding: '0.35rem 0.5rem' }}>MERGE</th>
+                                <th style={{ padding: '0.35rem 0.5rem' }}>CONFLICT</th>
+                              </>
+                            ) : (
+                              <th style={{ padding: '0.35rem 0.5rem' }}>Action</th>
+                            )}
                           </tr>
                         </thead>
                         <tbody>
@@ -3697,7 +3731,16 @@ function MigrationCenter() {
                               <td style={{ padding: '0.3rem 0.5rem', fontWeight: 600 }}>{m.modelName}</td>
                               <td style={{ padding: '0.3rem 0.5rem' }}>{m.existingCount}</td>
                               <td style={{ padding: '0.3rem 0.5rem' }}>{m.backupCount === null ? 'Missing' : m.backupCount}</td>
-                              <td style={{ padding: '0.3rem 0.5rem', color: m.action === 'RESTORE' ? '#2563eb' : '#16a34a', fontWeight: 600 }}>{m.action}</td>
+                              {dryRunReport.mode === 'selective_historical_recovery' ? (
+                                <>
+                                  <td style={{ padding: '0.3rem 0.5rem', color: '#2563eb', fontWeight: 600 }}>{m.actions?.INSERT ?? 0}</td>
+                                  <td style={{ padding: '0.3rem 0.5rem', color: '#64748b' }}>{m.actions?.SKIP ?? 0}</td>
+                                  <td style={{ padding: '0.3rem 0.5rem', color: '#16a34a' }}>{m.actions?.MERGE ?? 0}</td>
+                                  <td style={{ padding: '0.3rem 0.5rem', color: '#dc2626', fontWeight: 600 }}>{m.actions?.CONFLICT ?? 0}</td>
+                                </>
+                              ) : (
+                                <td style={{ padding: '0.3rem 0.5rem', color: m.action === 'RESTORE' ? '#2563eb' : '#16a34a', fontWeight: 600 }}>{m.action}</td>
+                              )}
                             </tr>
                           ))}
                         </tbody>

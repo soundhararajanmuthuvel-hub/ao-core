@@ -2089,3 +2089,69 @@ exports.restoreBackup = async (req, res) => {
     });
   }
 };
+
+// Dry-run preview for Selective Historical Recovery (non-destructive)
+exports.dryRunSelectiveRestoreBackup = async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ success: false, message: 'Backup file missing' });
+  }
+
+  try {
+    const { dryRunSelectiveRestore } = require('../utils/selectiveRestore');
+    const zipInput = req.file.buffer || req.file.path;
+    let targetModels;
+    if (req.body?.targetModels) {
+      targetModels = typeof req.body.targetModels === 'string'
+        ? JSON.parse(req.body.targetModels)
+        : req.body.targetModels;
+    }
+
+    const report = await dryRunSelectiveRestore(sequelize, zipInput, { targetModels });
+    const { _internalSummaries, ...publicReport } = report;
+    res.json({ success: true, ...publicReport });
+  } catch (err) {
+    console.error('Selective restore dry-run failed:', err);
+    res.status(400).json({ success: false, message: err.message });
+  }
+};
+
+// Execute Selective Historical Recovery (additive, transaction-backed, never truncates)
+exports.selectiveRestoreBackup = async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ success: false, message: 'Backup file missing' });
+  }
+
+  try {
+    const { executeSelectiveRestore } = require('../utils/selectiveRestore');
+    const zipInput = req.file.buffer || req.file.path;
+    const confirmSelectiveRestore = req.body?.confirmSelectiveRestore === true || req.body?.confirmSelectiveRestore === 'true';
+    let targetModels;
+    if (req.body?.targetModels) {
+      targetModels = typeof req.body.targetModels === 'string'
+        ? JSON.parse(req.body.targetModels)
+        : req.body.targetModels;
+    }
+
+    const result = await executeSelectiveRestore(sequelize, zipInput, req.user, {
+      confirmSelectiveRestore,
+      targetModels,
+    });
+
+    res.json({
+      success: true,
+      message: 'Selective historical recovery completed safely',
+      ...result,
+    });
+  } catch (err) {
+    console.error('Selective restore failed:', err);
+    const status = err.message?.includes('approval') || err.message?.includes('Invalid') || err.fkErrors ? 400 : 500;
+    res.status(status).json({
+      success: false,
+      message: err.message || 'Selective historical recovery failed',
+      error: err.message,
+      fkErrors: err.fkErrors || undefined,
+      snapshotFileName: err.snapshotFileName || undefined,
+      logs: err.logs || undefined,
+    });
+  }
+};
