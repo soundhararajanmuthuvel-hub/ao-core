@@ -3706,6 +3706,17 @@ function MigrationCenter() {
                       </div>
                     )}
 
+                    {dryRunReport.dependencyStats?.InvoiceItem && (
+                      <div style={{ backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '0.5rem 0.75rem', borderRadius: '6px', marginBottom: '0.5rem', color: '#1e3a8a', fontSize: '0.75rem' }}>
+                        <strong>InvoiceItems Dependency Summary:</strong>{' '}
+                        Backup: {dryRunReport.dependencyStats.InvoiceItem.totalInBackup} |{' '}
+                        Eligible: <span style={{ color: '#16a34a', fontWeight: 700 }}>{dryRunReport.dependencyStats.InvoiceItem.eligibleForInsert}</span> |{' '}
+                        Missing Product: <span style={{ color: '#d97706', fontWeight: 700 }}>{dryRunReport.dependencyStats.InvoiceItem.missingProductRefs}</span> |{' '}
+                        Missing Invoice: <span style={{ color: '#d97706', fontWeight: 700 }}>{dryRunReport.dependencyStats.InvoiceItem.missingInvoiceRefs}</span> |{' '}
+                        Skipped Orphans: <span style={{ color: '#dc2626', fontWeight: 700 }}>{dryRunReport.dependencyStats.InvoiceItem.skippedOrphans}</span>
+                      </div>
+                    )}
+
                     <div style={{ maxHeight: '200px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '6px', backgroundColor: '#fff' }}>
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
                         <thead>

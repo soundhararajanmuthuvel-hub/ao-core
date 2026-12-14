@@ -141,10 +141,19 @@ async function dryRunSelectiveRestore(sequelize, zipInput, options = {}) {
   }
 
   // Validate FK dependencies for all records that will be inserted
+  // In PostgreSQL, ANY non-null FK value must exist in the parent table.
+  // Orphan records with missing parent IDs are classified as skipped/conflict and excluded from _toInsert.
+  const dependencyStats = {};
+
   for (const summary of modelSummaries) {
     const model = sequelize.models[summary.modelName];
     const associations = model.associations || {};
+    const validRecords = [];
+    let missingProductRefs = 0;
+    let missingInvoiceRefs = 0;
+    let skippedOrphans = 0;
 
+    const fkChecks = [];
     for (const assoc of Object.values(associations)) {
       if (assoc.associationType !== 'BelongsTo' || !assoc.target) continue;
       const parentName = assoc.target.name;
@@ -159,30 +168,47 @@ async function dryRunSelectiveRestore(sequelize, zipInput, options = {}) {
         existingIdsByModel.set(parentName, parentIds);
       }
       const plannedParentIds = plannedInsertsByModel.get(parentName) || new Set();
+      fkChecks.push({ parentName, fk, parentIds, plannedParentIds });
+    }
 
-      let missingCount = 0;
-      const sampleMissing = [];
-      for (const row of summary._toInsert) {
+    for (const row of summary._toInsert) {
+      let rowOrphan = false;
+      const missingReasons = [];
+
+      for (const { parentName, fk, parentIds, plannedParentIds } of fkChecks) {
         const fkVal = row[fk];
         if (fkVal === undefined || fkVal === null || fkVal === '') continue;
         const key = String(fkVal);
         if (!parentIds.has(key) && !plannedParentIds.has(key)) {
-          missingCount++;
-          if (sampleMissing.length < 3) sampleMissing.push(fkVal);
+          rowOrphan = true;
+          missingReasons.push(`${fk}=${fkVal} (missing ${parentName})`);
+          if (parentName === 'Product') missingProductRefs++;
+          if (parentName === 'Invoice') missingInvoiceRefs++;
         }
       }
 
-      if (missingCount > 0) {
-        const rawAttr = model.rawAttributes?.[fk];
-        const isRequired = rawAttr && rawAttr.allowNull === false;
-        const msg = `${summary.modelName}.${fk} -> ${parentName}: ${missingCount} record(s) reference missing parent ID(s) [${sampleMissing.join(', ')}]`;
-        if (isRequired) {
-          fkErrors.push(msg);
-        } else {
-          fkWarnings.push(msg);
+      if (rowOrphan) {
+        skippedOrphans++;
+        summary.actions.INSERT = Math.max(0, summary.actions.INSERT - 1);
+        summary.actions.SKIP++;
+        if (row.id !== undefined && row.id !== null) {
+          plannedInsertsByModel.get(summary.modelName)?.delete(String(row.id));
         }
+        fkWarnings.push(`${summary.modelName} ID ${row.id ?? 'N/A'} skipped: ${missingReasons.join(', ')}`);
+      } else {
+        validRecords.push(row);
       }
     }
+
+    summary._toInsert = validRecords;
+    summary.dependencyReport = {
+      totalInBackup: summary.backupCount,
+      eligibleForInsert: validRecords.length,
+      missingProductRefs,
+      missingInvoiceRefs,
+      skippedOrphans,
+    };
+    dependencyStats[summary.modelName] = summary.dependencyReport;
   }
 
   return {
@@ -194,6 +220,7 @@ async function dryRunSelectiveRestore(sequelize, zipInput, options = {}) {
     fkErrors,
     fkWarnings,
     conflicts,
+    dependencyStats,
     models: modelSummaries.map(({ _toInsert, _toMerge, ...pub }) => pub),
     _internalSummaries: modelSummaries,
   };

@@ -103,7 +103,9 @@ async function runTests() {
     },
   };
 
-  // Backup mimicking AO_Core_Backup_2026-07-26.zip (with ReturnItem referencing missing Product 3)
+  // Backup mimicking AO_Core_Backup_2026-07-26.zip:
+  // - Mixed valid & invalid InvoiceItems (missing Product ID 999, missing Invoice ID 888, valid Product ID 1)
+  // - ReturnItem referencing missing Product ID 3
   const backup = {
     Customer: [
       { id: 1, phone: '9999999999', updatedAt: older }, // Older than live -> SKIP
@@ -111,7 +113,11 @@ async function runTests() {
       { id: 99, phone: '9999999999', updatedAt: older }, // Same phone, different ID -> CONFLICT
     ],
     Invoice: [{ id: 10, invoiceNumber: 'INV-001', customerId: 2 }],
-    InvoiceItem: [{ id: 100, invoiceId: 10, productId: 1 }],
+    InvoiceItem: [
+      { id: 100, invoiceId: 10, productId: 1 },   // Valid -> INSERT
+      { id: 101, invoiceId: 10, productId: 999 }, // Missing Product 999 -> SKIP orphan
+      { id: 102, invoiceId: 888, productId: 1 },  // Missing Invoice 888 -> SKIP orphan
+    ],
     Payment: [{ id: 200, paymentNumber: 'PAY-001', customerId: 2 }],
     Product: [], // Empty
     ReturnItem: [{ id: 50, productId: 3 }], // Missing Product ID 3 (excluded from selective targets)
@@ -131,7 +137,14 @@ async function runTests() {
   assert.strictEqual(custSummary.actions.SKIP, 1);
   assert.strictEqual(custSummary.actions.CONFLICT, 1);
   assert.strictEqual(dryRun.conflicts.length, 1);
-  console.log('✓ 1. Dry-run INSERT / SKIP / CONFLICT detection passed');
+
+  const itemStats = dryRun.dependencyStats.InvoiceItem;
+  assert.strictEqual(itemStats.totalInBackup, 3);
+  assert.strictEqual(itemStats.eligibleForInsert, 1);
+  assert.strictEqual(itemStats.missingProductRefs, 1);
+  assert.strictEqual(itemStats.missingInvoiceRefs, 1);
+  assert.strictEqual(itemStats.skippedOrphans, 2);
+  console.log('✓ 1. Dry-run INSERT / SKIP / CONFLICT & orphan InvoiceItem filtering passed');
 
   // 2. Approval requirement
   await assert.rejects(
